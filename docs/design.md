@@ -1,268 +1,173 @@
-# Design
+# BranchFlow Technical Design
 
-## System Architecture
+BranchFlow 是本地优先的 AI 对话分支工作台。系统由 FastAPI 后端、SQLite 数据库、React 前端和保留的 MCP adapter 组成。
 
-Branch Context Manager MCP is a local-first MCP Server.
-
-The first version has four responsibilities:
-
-1. expose branch-management tools through MCP
-2. persist branch state in SQLite
-3. provide structured summaries and merge records
-4. export selected context to Markdown
-
-It deliberately avoids becoming a chat proxy. The MCP client remains responsible for the conversation with the user and the model. This server only stores the structured memory that the client or model explicitly asks it to save.
+## Architecture
 
 ```text
-MCP Client
-  Claude Code / Claude Desktop / Cursor
-        |
-        | MCP tool calls
-        v
-Branch Context Manager MCP Server
-        |
-        | Repository/service layer
-        v
-SQLite database
-        |
-        v
-Markdown export files
+React + Vite UI
+      |
+      | HTTP localhost
+      v
+FastAPI backend
+      |
+      | service layer
+      v
+SQLite
 ```
 
-## Module Division
+MCP adapter 仍保留，用于兼容 GitBranchMCP 工作流；Web UI 通过 FastAPI 调用同一套 core/service 层。
 
-Suggested Python package layout:
+## FastAPI
+
+后端入口：
 
 ```text
-branch_context_manager/
-  __init__.py
-  server.py
-  config.py
-  db.py
-  models.py
-  repository.py
-  tools/
-    __init__.py
-    branches.py
-    notes.py
-    summaries.py
-    export.py
+backend/app/main.py
 ```
 
-### `server.py`
+核心路由：
 
-Creates and runs the MCP Server. Registers tools and wires dependencies.
+- `/api/workspaces`
+- `/api/workspaces/{workspace_id}/branches`
+- `/api/branches/{branch_id}/messages`
+- `/api/branches/{branch_id}/chat`
+- `/api/messages/{message_id}/fork`
+- `/api/messages/{message_id}/star`
+- `/api/messages/{message_id}/reference-to-main`
+- `/api/branches/{branch_id}/summarize`
+- `/api/branches/{branch_id}/merge`
+- `/api/workspaces/{workspace_id}/search`
+- `/api/settings/model`
+- `/api/settings/workspaces/{workspace_id}/model`
+ - `/api/settings/workspaces/{workspace_id}/model`
 
-### `config.py`
+API 层只做薄封装：参数校验、HTTP 错误、Pydantic 响应。业务逻辑保留在 `src/branch_context_manager/core`。
 
-Loads local configuration such as database path and export directory.
+## SQLite
 
-### `db.py`
+主要表：
 
-Owns SQLite connection handling, schema initialization, migrations, and transaction helpers.
+- `workspaces`
+- `branches`
+- `message_nodes`
+- `notes`
+- `summaries`
+- `merges`
+- `branch_references`
+- `settings`
+- `workspace_model_configs`
 
-### `models.py`
+SQLite 是本地单用户数据存储，不提供云同步和多用户权限。
 
-Defines typed data structures for branches, notes, summaries, settings, and tool responses.
+模型配置解析顺序为：环境变量 / `.env`、workspace 覆盖配置、全局 SQLite settings。workspace 覆盖保存在 `workspace_model_configs`，用于让同一台本地 BranchFlow 按项目切换模型。
 
-### `repository.py`
+## React
 
-Contains persistence logic. MCP tools should call repository methods rather than embedding SQL directly.
+前端位于：
 
-### `tools/branches.py`
+```text
+frontend/
+```
 
-Branch lifecycle tools:
+技术栈：
 
-- create
-- list
-- get
-- update
-- close
+- React
+- Vite
+- TypeScript
+- TailwindCSS
+- Zustand
+- fetch API client
 
-### `tools/notes.py`
+-三栏布局：
 
-Branch note tools:
+- Sidebar：workspace、branch、search、settings
+- ChatPanel：当前分支消息和输入
+- Inspector：分支信息、重要消息、引用、摘要合并
+- Inspector：分支信息、重要消息、引用、摘要合并
 
-- add note
-- list notes
-- update note
-- delete note if needed later
+## Message DAG
 
-### `tools/summaries.py`
-
-Summary and merge tools:
-
-- add summary
-- list summaries
-- mark summary as merged
-- get mainline merged summaries
-
-### `tools/export.py`
-
-Markdown export tools.
-
-## Database Design
-
-The database is intentionally small and inspectable.
-
-### `branches`
-
-Stores branch identity and lifecycle.
-
-Important fields:
-
-- `id`: stable branch ID
-- `parent_id`: optional parent branch
-- `title`: human-readable branch title
-- `purpose`: why the branch exists
-- `status`: active, resolved, abandoned, merged, archived
-- `is_mainline`: marks the mainline branch
-- `created_at`, `updated_at`, `closed_at`
-
-### `notes`
-
-Stores short branch-specific notes. Notes are not full chat logs.
-
-Important fields:
+消息保存在 `message_nodes`。每条消息有：
 
 - `id`
+- `parent_id`
 - `branch_id`
-- `kind`: observation, question, decision, risk, todo, reference
+- `role`
 - `content`
-- `source`: user, assistant, system, import
-- `created_at`, `updated_at`
+- `node_type`
+- `message_type`
+- `is_starred`
+- `metadata`
 
-### `summaries`
+`parent_id` 形成 DAG 链。分支不是复制历史消息，而是把 `fork_node_id` 和 `head_node_id` 指向某个已有 message。
 
-Stores branch summaries and merge records.
+## Branch HEAD
 
-Important fields:
+`branches.head_node_id` 表示当前分支 HEAD。
 
-- `id`
-- `branch_id`
-- `summary_type`: branch, conclusion, decision, merge
-- `content`
-- `merged_to_branch_id`
-- `merged_at`
-- `created_at`, `updated_at`
+发送消息时：
 
-When a branch conclusion is merged into the mainline, the original branch summary remains intact and the merge is recorded through `merged_to_branch_id` and `merged_at`.
+1. 新 user message 的 parent 是当前 HEAD。
+2. 更新分支 HEAD。
+3. 调模型生成 assistant。
+4. assistant parent 是 user message。
+5. 再更新分支 HEAD。
 
-### `settings`
+其他分支 HEAD 不变。
 
-Stores simple local key-value settings.
+## build_context
 
-Important fields:
+`MessageGraphService.build_context(branch_id)` 从当前分支 HEAD 向上追溯 ancestor chain，再按时间顺序返回模型上下文。
 
-- `key`
-- `value`
-- `value_type`
-- `updated_at`
+这保证：
 
-## MCP Tool Design
+- main 不包含分支 fork 后普通消息
+- branch 包含 fork 前上下文
+- branch 不包含 main 在 fork 后新增的消息
 
-Tool responses should be compact, structured, and easy for an AI client to reuse.
+## branch_reference
 
-Recommended response shape:
+引用回主线时，后端会：
 
-```json
-{
-  "ok": true,
-  "data": {},
-  "message": "Human-readable result"
-}
-```
+1. 找到 source message。
+2. 找到同 workspace 的 main branch。
+3. 在 main HEAD 后追加 `message_type="branch_reference"`。
+4. metadata 记录 `source_branch_id`、`source_branch_title`、`source_message_id`、`quoted_content`。
+5. 写入 `branch_references`。
+6. 更新 main HEAD。
 
-Errors should also be structured:
+引用消息必须显示来源，不作为普通 assistant 消息呈现。
 
-```json
-{
-  "ok": false,
-  "error": {
-    "code": "branch_not_found",
-    "message": "Branch not found"
-  }
-}
-```
+## merge_summary
 
-### Branch Tools
+摘要合并分两步：
 
-- `branch_create(title, purpose, parent_id=None)`
-- `branch_list(status=None, parent_id=None, include_archived=False)`
-- `branch_get(branch_id, include_notes=True, include_summaries=True)`
-- `branch_update(branch_id, title=None, purpose=None, status=None)`
-- `branch_close(branch_id, status="resolved")`
+1. `/summarize` 读取 branch diff、starred messages、notes，调用模型生成草稿，不写库。
+2. `/merge` 接收用户确认后的 summary，在 main HEAD 后追加 `message_type="merge_summary"`，写入 `merges`，把 source branch 标记为 `merged`。
 
-### Note Tools
+合并只复制摘要，不复制完整分支消息。
 
-- `note_add(branch_id, content, kind="observation", source="user")`
-- `note_list(branch_id, kind=None, limit=50)`
+## Search
 
-### Summary Tools
+搜索使用 SQLite `LIKE`，不是向量搜索。范围：
 
-- `summary_add(branch_id, content, summary_type="branch")`
-- `summary_list(branch_id, summary_type=None)`
-- `summary_merge_to_mainline(summary_id, mainline_branch_id=None, merge_note=None)`
-- `mainline_get(include_merged=True)`
+- `message_nodes.content`
+- `branches.title / description`
+- `notes.content`
+- `merges.summary_content`
 
-### Export Tools
+第一版搜索用于历史回看，不做语义检索。
 
-- `export_markdown(branch_id=None, include_notes=True, include_summaries=True)`
+## Boundaries
 
-## Free Mode vs Future Agent Mode
+BranchFlow v1.0 不做：
 
-### Free Mode
-
-Free Mode is the first version and the core product promise.
-
-It:
-
-- requires no additional model API key
-- makes no model API calls
-- adds no model usage cost
-- stores only explicit branch state
-- depends on the MCP client for all conversation
-- gives the user and client structured tools for memory management
-
-In Free Mode, the AI client may decide what to save, but this server does not perform model reasoning.
-
-### Future Agent Mode
-
-Agent Mode may be added later as an optional feature.
-
-It could:
-
-- call a model API using a user-provided key
-- suggest branch summaries
-- detect conflicts between branch conclusions
-- propose merge text
-- classify notes automatically
-
-Agent Mode must not replace Free Mode. Users should always be able to run the project locally without extra API keys or model costs.
-
-## Risks
-
-### Context Misclassification
-
-The MCP client or user may save tentative exploration as a decision. Tool descriptions and user guidance should make note kinds and summary types clear.
-
-### Over-Collection
-
-Saving too many notes can recreate the same noise problem the project is meant to solve. The recommended behavior is to save concise notes and summaries, not full chat logs.
-
-### Merge Ambiguity
-
-A branch summary may be merged into the mainline even when the underlying branch has unresolved risks. Merge records should preserve branch status and timestamps.
-
-### Client Differences
-
-Claude Code, Claude Desktop, Cursor, and other clients may present MCP tools differently. Tool names and responses should stay simple and predictable.
-
-### Schema Migration
-
-Even a small local SQLite app needs migration discipline. The first implementation should include a schema version setting and forward-only migrations.
-
-### Privacy
-
-Local storage reduces exposure, but users may still save sensitive content in notes. Documentation should state where the database lives and how to delete or export it.
-
+- RAG
+- 文件知识库
+- PDF/网页导入
+- 通用工具调用
+- 多用户账号
+- 团队协作
+- 复杂 Git 图
+- 桌面打包

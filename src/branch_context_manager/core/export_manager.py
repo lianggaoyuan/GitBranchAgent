@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 
 from branch_context_manager.core.branch_manager import BranchManager
+from branch_context_manager.core.message_graph_service import MessageGraphService
 
 
 DEFAULT_EXPORT_DIR = Path("exports")
@@ -19,6 +20,7 @@ class ExportManager:
         self.connection = connection
         self.export_dir = export_dir or DEFAULT_EXPORT_DIR
         self.branch_manager = BranchManager(connection)
+        self.graph = MessageGraphService(connection)
 
     def export_branch_markdown(self, branch_id: int, output_path: str | None = None) -> str:
         branch = self.branch_manager.get_branch_row(branch_id)
@@ -92,6 +94,34 @@ class ExportManager:
         else:
             lines.append("暂无相关摘要。")
 
+        lines.extend(["", "## Branch Log", ""])
+        try:
+            log = self.graph.get_branch_log(branch_id)
+        except ValueError:
+            log = []
+        if log:
+            for node in log:
+                lines.append(
+                    f"- [{node.id}] parent={node.parent_id} role={node.role} "
+                    f"type={node.node_type}\n  {node.content}"
+                )
+        else:
+            lines.append("暂无 message log。")
+
+        lines.extend(["", "## Branch Diff", ""])
+        try:
+            diff = self.graph.get_branch_diff(branch_id)
+        except ValueError:
+            diff = []
+        if diff:
+            for node in diff:
+                lines.append(
+                    f"- [{node.id}] parent={node.parent_id} role={node.role} "
+                    f"type={node.node_type}\n  {node.content}"
+                )
+        else:
+            lines.append("暂无 branch diff。")
+
         return self._write_markdown(path, lines)
 
     def export_main_markdown(self, output_path: str | None = None) -> str:
@@ -136,6 +166,39 @@ class ExportManager:
         else:
             lines.append("暂无合并摘要。")
 
+        merges = self.connection.execute(
+            """
+            SELECT
+                m.id,
+                m.source_branch_id,
+                m.target_branch_id,
+                m.merge_type,
+                m.summary,
+                m.created_at,
+                source.title AS source_title,
+                target.title AS target_title
+            FROM merges m
+            LEFT JOIN branches source ON source.id = m.source_branch_id
+            LEFT JOIN branches target ON target.id = m.target_branch_id
+            WHERE m.target_branch_id = ?
+            ORDER BY m.created_at ASC, m.id ASC
+            """,
+            (int(main_branch["id"]),),
+        ).fetchall()
+
+        lines.extend(["", "## Merge History", ""])
+        if merges:
+            for merge in merges:
+                source = self._summary_branch_label(merge["source_branch_id"], merge["source_title"])
+                target = self._summary_branch_label(merge["target_branch_id"], merge["target_title"])
+                lines.append(
+                    f"- [{merge['id']}] {source} -> {target} | "
+                    f"type={merge['merge_type']} | {merge['created_at']}\n"
+                    f"  {merge['summary']}"
+                )
+        else:
+            lines.append("暂无 merge history。")
+
         return self._write_markdown(path, lines)
 
     def _resolve_output_path(self, output_path: str | None, default_filename: str) -> Path:
@@ -167,4 +230,3 @@ class ExportManager:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
         return f"✅ 已导出 Markdown：{path.resolve()}"
-

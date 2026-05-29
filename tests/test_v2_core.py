@@ -144,4 +144,4 @@ def test_v1_database_migrates_to_v2(tmp_path: Path) -> None:
     ).fetchone()["value"]
 
     assert "summaries" in tables
-    assert version == "2"
+    assert version == "9"

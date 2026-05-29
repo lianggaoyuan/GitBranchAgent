@@ -19,7 +19,8 @@ def test_get_workflow_prompt(tmp_path: Path) -> None:
     assert "调用 `create_branch`" in result
     assert "主动调用 `save_note`" in result
     assert "调用 `merge_summary_to_main`" in result
-    assert "MCP Server 只负责状态管理和存储" in result
+    assert "调用 `route_user_message(message=用户原话)`" in result
+    assert "主线交给宿主模型回答" in result
     assert "不要把普通聊天" in result
 
 

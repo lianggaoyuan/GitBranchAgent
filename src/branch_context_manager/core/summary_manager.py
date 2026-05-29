@@ -23,7 +23,9 @@ class SummaryManager:
         if source_branch is None:
             return f"❌ 合并失败：来源分支 {source_branch_id} 不存在。"
 
-        main_branch = self.branch_manager.get_main_branch_row()
+        main_branch = self.branch_manager.get_main_branch_row(
+            int(source_branch["workspace_id"]) if source_branch["workspace_id"] is not None else None
+        )
         if main_branch is None:
             return "❌ 合并失败：找不到主线分支。"
 
@@ -31,10 +33,17 @@ class SummaryManager:
             with self.connection:
                 self.connection.execute(
                     """
-                    INSERT INTO summaries (source_branch_id, target_branch_id, content)
-                    VALUES (?, ?, ?)
+                    INSERT INTO summaries (
+                        workspace_id, source_branch_id, target_branch_id, content
+                    )
+                    VALUES (?, ?, ?, ?)
                     """,
-                    (source_branch_id, int(main_branch["id"]), summary),
+                    (
+                        main_branch["workspace_id"],
+                        source_branch_id,
+                        int(main_branch["id"]),
+                        summary,
+                    ),
                 )
                 if not source_branch["is_main"]:
                     self.connection.execute(

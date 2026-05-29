@@ -23,7 +23,8 @@ def test_create_branch(tmp_path: Path) -> None:
 
     result = manager.create_branch("JWT 鉴权", "研究 JWT 鉴权方案")
 
-    assert "✅ 已创建分支 2：JWT 鉴权" == result
+    assert "✅ 已创建分支 2：JWT 鉴权" in result
+    assert "route_user_message(message=用户原话)" in result
     assert "JWT 鉴权" in manager.list_branches()
 
 
@@ -34,7 +35,8 @@ def test_switch_branch(tmp_path: Path) -> None:
 
     result = manager.switch_branch(2)
 
-    assert "✅ 已切换到分支 2：数据库设计" == result
+    assert "✅ 已切换到分支 2：数据库设计" in result
+    assert "route_user_message(message=用户原话)" in result
     assert "当前分支：数据库设计" in manager.get_current_branch()
 
 

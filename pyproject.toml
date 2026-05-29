@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "branch-context-manager-mcp"
-version = "0.3.5"
-description = "A lightweight local MCP server for Free Mode branch memory, summaries, exports, and demos."
+version = "1.0.0"
+description = "A lightweight local MCP server for Free Mode branch memory, summaries, and exports."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -32,12 +32,15 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules"
 ]
 dependencies = [
+    "fastapi>=0.111.0",
     "mcp>=1.0.0",
-    "pydantic>=2.7.0"
+    "pydantic>=2.7.0",
+    "uvicorn>=0.30.0"
 ]
 
 [project.optional-dependencies]
 dev = [
+    "httpx>=0.27.0",
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
     "ruff>=0.5.0",
@@ -46,6 +49,7 @@ dev = [
 
 [project.scripts]
 branch-context-manager-mcp = "branch_context_manager.server:main"
+branch-context = "branch_context_manager.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/branch_context_manager"]

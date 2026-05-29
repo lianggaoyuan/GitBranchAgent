@@ -29,10 +29,10 @@ class NoteManager:
             with self.connection:
                 cursor = self.connection.execute(
                     """
-                    INSERT INTO notes (branch_id, content, source)
-                    VALUES (?, ?, 'manual')
+                    INSERT INTO notes (workspace_id, branch_id, content, source)
+                    VALUES (?, ?, ?, 'manual')
                     """,
-                    (int(branch["id"]), content),
+                    (branch["workspace_id"], int(branch["id"]), content),
                 )
                 note_id = int(cursor.lastrowid)
         except sqlite3.Error as exc:
@@ -70,4 +70,3 @@ class NoteManager:
         if branch_id is None:
             return self.branch_manager.get_current_branch_row()
         return self.branch_manager.get_branch_row(branch_id)
-

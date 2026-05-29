@@ -16,7 +16,13 @@ env/
 # Build artifacts
 build/
 dist/
+frontend/dist/
 *.egg-info/
+*.tsbuildinfo
+
+# Frontend dependencies
+node_modules/
+frontend/node_modules/
 
 # Local data
 data/
@@ -30,6 +36,7 @@ exports/
 # Environment files
 .env
 .env.*
+!.env.example
 
 # IDEs
 .idea/
@@ -38,4 +45,3 @@ exports/
 # OS files
 .DS_Store
 Thumbs.db
-
